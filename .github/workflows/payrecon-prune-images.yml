@@ -1,0 +1,49 @@
+name: PayRecon prune images
+
+# PayRecon-owned. Retention of the engine image: the 3 latest publications are always kept and
+# anything older than 20 days is deleted, together with the manifests of the deleted versions
+# (.github/payrecon/prune-images.mjs).
+# Manual runs default to a dry run.
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only list what would be deleted
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: payrecon-prune-images
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune GHCR versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Apply the retention
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: ${{ github.event.repository.name }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+        run: |
+          args=(--keep 3 --days 20)
+          [ "$DRY_RUN" = true ] && args+=(--dry-run)
+          node .github/payrecon/prune-images.mjs "${args[@]}"
