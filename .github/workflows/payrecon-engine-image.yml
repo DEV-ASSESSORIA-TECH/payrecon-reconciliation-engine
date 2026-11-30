@@ -25,7 +25,7 @@ concurrency:
 env:
   TAG: ${{ inputs.tag }}
   UPSTREAM: https://github.com/juspay/hyperswitch-reconciliation.git
-  IMAGE: ghcr.io/dev-assessoria-tech/hyperswitch-reconciliation
+  IMAGE: ghcr.io/dev-assessoria-tech/payrecon-reconciliation-engine
 
 jobs:
   publish:

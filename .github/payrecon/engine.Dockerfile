@@ -16,9 +16,9 @@ WORKDIR /app
 COPY --from=builder /tmp/recon /app/recon
 # Migrations of the same tag, for consumers that apply them without the source.
 COPY migrations /app/migrations
-LABEL org.opencontainers.image.source="https://github.com/DEV-ASSESSORIA-TECH/hyperswitch-reconciliation" \
+LABEL org.opencontainers.image.source="https://github.com/DEV-ASSESSORIA-TECH/payrecon-reconciliation-engine" \
       org.opencontainers.image.url="https://github.com/juspay/hyperswitch-reconciliation" \
-      org.opencontainers.image.title="hyperswitch-reconciliation" \
+      org.opencontainers.image.title="payrecon-reconciliation-engine" \
       org.opencontainers.image.description="Official Hyperswitch Reconciliation engine, unmodified, built for PayRecon" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
