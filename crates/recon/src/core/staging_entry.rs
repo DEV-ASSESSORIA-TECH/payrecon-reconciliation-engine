@@ -1,3 +1,4 @@
+use diesel_models::connection::WriteConnection;
 use std::collections::HashSet;
 
 use api_models::{
@@ -10,7 +11,6 @@ use api_models::{
     transformation::ApiTransformationConfigData,
     user::User,
 };
-use async_bb8_diesel::AsyncConnection;
 use common_types::{
     amount::{AmountResponse, AmountType},
     metadata_schema::{ExposedKeysProvider, ProcessingModeProvider},
@@ -34,8 +34,8 @@ use masking::ExposeInterface;
 use recon_domain_models::{behaviour::ReverseConversion, staging_entry::DomainStagingEntry};
 use recon_env::logging;
 use storage_impl::{
-    account::AccountInterface, metadata_schema::MetadataSchemaInterface,
-    transformation::TransformationConfigInterface,
+    account::AccountReadInterface, metadata_schema::MetadataSchemaReadInterface,
+    transformation::TransformationConfigReadInterface,
 };
 
 use crate::{
@@ -191,7 +191,6 @@ pub async fn create_staging_entry(
         )
         .change_context(StagingEntryError::InternalServerError)?,
         status: domain_staging_entry.status.to_api_response(),
-        detailed_status: domain_staging_entry.status.to_api_response(),
         processing_mode: domain_staging_entry.processing_mode,
         effective_at: domain_staging_entry.effective_at,
         metadata: domain_staging_entry.metadata,
@@ -207,9 +206,6 @@ pub async fn create_staging_entry(
         version: domain_staging_entry.version,
         discarded_at: domain_staging_entry.discarded_at,
         discarded_status: domain_staging_entry
-            .discarded_status
-            .map(DomainStagingEntryStatus::to_api_response),
-        detailed_discarded_status: domain_staging_entry
             .discarded_status
             .map(DomainStagingEntryStatus::to_api_response),
         discarded_data: domain_staging_entry
@@ -281,7 +277,6 @@ pub async fn get_staging_entry_by_id(
         )
         .change_context(StagingEntryError::InternalServerError)?,
         status: domain_staging_entry.status.to_api_response(),
-        detailed_status: domain_staging_entry.status.to_api_response(),
         processing_mode: domain_staging_entry.processing_mode,
         effective_at: domain_staging_entry.effective_at,
         metadata: domain_staging_entry.metadata,
@@ -297,9 +292,6 @@ pub async fn get_staging_entry_by_id(
         version: domain_staging_entry.version,
         discarded_at: domain_staging_entry.discarded_at,
         discarded_status: domain_staging_entry
-            .discarded_status
-            .map(DomainStagingEntryStatus::to_api_response),
-        detailed_discarded_status: domain_staging_entry
             .discarded_status
             .map(DomainStagingEntryStatus::to_api_response),
         discarded_data: domain_staging_entry
@@ -437,7 +429,6 @@ pub(super) async fn staging_entry_views_to_response(
                     )
                     .change_context(StagingEntryError::InternalServerError)?,
                     status: domain_staging_entry.status.to_api_response(),
-                    detailed_status: domain_staging_entry.status.to_api_response(),
                     processing_mode: domain_staging_entry.processing_mode,
                     effective_at: domain_staging_entry.effective_at,
                     metadata: domain_staging_entry.metadata,
@@ -453,9 +444,6 @@ pub(super) async fn staging_entry_views_to_response(
                     version: domain_staging_entry.version,
                     discarded_at: domain_staging_entry.discarded_at,
                     discarded_status: domain_staging_entry
-                        .discarded_status
-                        .map(DomainStagingEntryStatus::to_api_response),
-                    detailed_discarded_status: domain_staging_entry
                         .discarded_status
                         .map(DomainStagingEntryStatus::to_api_response),
                     discarded_data: domain_staging_entry
@@ -552,7 +540,6 @@ pub async fn void_staging_entry(
         )
         .change_context(StagingEntryError::InternalServerError)?,
         status: domain_staging_entry.status.to_api_response(),
-        detailed_status: domain_staging_entry.status.to_api_response(),
         processing_mode: domain_staging_entry.processing_mode,
         effective_at: domain_staging_entry.effective_at,
         metadata: domain_staging_entry.metadata,
@@ -568,9 +555,6 @@ pub async fn void_staging_entry(
         version: domain_staging_entry.version,
         discarded_at: domain_staging_entry.discarded_at,
         discarded_status: domain_staging_entry
-            .discarded_status
-            .map(DomainStagingEntryStatus::to_api_response),
-        detailed_discarded_status: domain_staging_entry
             .discarded_status
             .map(DomainStagingEntryStatus::to_api_response),
         discarded_data: domain_staging_entry
@@ -597,12 +581,12 @@ pub async fn void_staging_entry_core(
     // Execute versioning logic atomically
     let conn = state
         .store
-        .get_connection()
+        .write_conn()
         .await
         .change_context(StagingEntryError::InternalServerError)?;
 
     let void_staging_entry = conn
-        .transaction_async(|conn| async move {
+        .transaction(|conn| async move {
             // Step 1: Archive the existing staging entry
             let archive_update = StagingEntryUpdate::DiscardUpdate {
                 original_data: existing_staging_entry.data.clone(),
@@ -736,12 +720,12 @@ pub async fn update_staging_entry(
     // 9. Atomic Transaction: Archive old + Create new version
     let conn = state
         .store
-        .get_connection()
+        .write_conn()
         .await
         .change_context(StagingEntryError::InternalServerError)?;
 
     let updated_staging_entry = conn
-        .transaction_async(|txn_conn| async move {
+        .transaction(|txn_conn| async move {
             // Archive current version
             let archive_update = StagingEntryUpdate::DiscardUpdate {
                 original_data: existing_staging_entry.data.clone(),
@@ -810,7 +794,6 @@ pub async fn update_staging_entry(
         )
         .change_context(StagingEntryError::InternalServerError)?,
         status: domain_staging_entry.status.to_api_response(),
-        detailed_status: domain_staging_entry.status.to_api_response(),
         processing_mode: domain_staging_entry.processing_mode,
         effective_at: domain_staging_entry.effective_at,
         metadata: domain_staging_entry.metadata,
@@ -826,9 +809,6 @@ pub async fn update_staging_entry(
         version: domain_staging_entry.version,
         discarded_at: domain_staging_entry.discarded_at,
         discarded_status: domain_staging_entry
-            .discarded_status
-            .map(DomainStagingEntryStatus::to_api_response),
-        detailed_discarded_status: domain_staging_entry
             .discarded_status
             .map(DomainStagingEntryStatus::to_api_response),
         discarded_data: domain_staging_entry
@@ -959,7 +939,6 @@ pub async fn create_staging_entry_with_validation(
         )
         .change_context(StagingEntryError::InternalServerError)?,
         status: domain_staging_entry.status.to_api_response(),
-        detailed_status: domain_staging_entry.status.to_api_response(),
         processing_mode: domain_staging_entry.processing_mode,
         effective_at: domain_staging_entry.effective_at,
         metadata: domain_staging_entry.metadata,
@@ -975,9 +954,6 @@ pub async fn create_staging_entry_with_validation(
         version: domain_staging_entry.version,
         discarded_at: domain_staging_entry.discarded_at,
         discarded_status: domain_staging_entry
-            .discarded_status
-            .map(DomainStagingEntryStatus::to_api_response),
-        detailed_discarded_status: domain_staging_entry
             .discarded_status
             .map(DomainStagingEntryStatus::to_api_response),
         discarded_data: domain_staging_entry
