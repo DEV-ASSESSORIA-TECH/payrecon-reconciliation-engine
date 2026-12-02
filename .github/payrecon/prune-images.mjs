@@ -1,12 +1,15 @@
-// Retention of a GHCR container package: the most recent published versions (tagged) are always
-// kept, plus any version newer than the retention window; everything else older than the window
-// is deleted. Each tagged version is an index whose image and attestation manifests are untagged
-// versions of their own; the children of a kept index are kept with it, so an image is never
-// left half-deleted.
+// Retention of the engine image in GHCR. The engine publishes only upstream releases, tagged by
+// date (YYYY.MM.DD.N), with no prereleases: the 3 most recent releases by that tag date are always
+// kept, as an operational margin, plus any version published inside the window; everything else
+// older than the window is deleted. Ordering by the tag, not by publication, means rebuilding an
+// old tag never pushes a newer release out. Each tagged version is an index whose image and
+// attestation manifests are untagged versions of their own; the children of a kept index are
+// kept with it, so an image is never left half-deleted.
 //
-// Usage: OWNER=DEV-ASSESSORIA-TECH PACKAGE=payrecon-backend GH_TOKEN=... \
-//        node .github/payrecon/prune-images.mjs [--keep 3] [--days 20] [--dry-run]
-// Copy of scripts/prune-images.mjs in payrecon-backend, where it is tested; keep both in sync.
+// Usage: OWNER=DEV-ASSESSORIA-TECH PACKAGE=payrecon-reconciliation-engine GH_TOKEN=... \
+//        node .github/payrecon/prune-images.mjs [--keep 3] [--days 10] [--dry-run]
+// Derived from scripts/prune-images.mjs in payrecon-backend, which also protects stable releases
+// from newer prereleases; the engine has no prereleases, so it ranks by the release date instead.
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -15,16 +18,52 @@ const DAY = 24 * 60 * 60 * 1000;
 const tagsOf = (version) => version.metadata?.container?.tags ?? [];
 const age = (version, now) => now - Date.parse(version.created_at);
 
-/** Tagged versions to keep: the `keep` most recent ones and any newer than `days`. */
-export function keptVersions(versions, now, { keep = 3, days = 20 } = {}) {
-  const tagged = versions
-    .filter((version) => tagsOf(version).length)
-    .toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  return tagged.filter((version, index) => index < keep || age(version, now) < days * DAY);
+const releaseTag = /^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$/;
+
+/** Release key of a version: its newest date tag as [year, month, day, n], or undefined. */
+function releaseOf(version) {
+  return tagsOf(version)
+    .map((tag) => releaseTag.exec(tag)?.slice(1).map(Number))
+    .filter(Boolean)
+    .toSorted(compareRelease)[0];
+}
+
+function compareRelease(a, b) {
+  for (let i = 0; i < 4; i++) if (a[i] !== b[i]) return b[i] - a[i];
+  return 0;
+}
+
+/** Tagged versions to keep, with the reasons: the `keep` latest releases and the age window. */
+export function retention(versions, now, { keep = 3, days = 10 } = {}) {
+  const tagged = versions.filter((version) => tagsOf(version).length);
+  const latest = new Set(
+    tagged
+      .filter((version) => releaseOf(version))
+      .toSorted(
+        (a, b) =>
+          compareRelease(releaseOf(a), releaseOf(b)) ||
+          Date.parse(b.created_at) - Date.parse(a.created_at) ||
+          a.name.localeCompare(b.name),
+      )
+      .slice(0, keep)
+      .map((version) => version.name),
+  );
+  return tagged
+    .toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .flatMap((version) => {
+      const reasons = [];
+      if (latest.has(version.name)) reasons.push('latest release');
+      if (age(version, now) < days * DAY) reasons.push('inside age window');
+      return reasons.length ? [{ version, reasons }] : [];
+    });
+}
+
+export function keptVersions(versions, now, options = {}) {
+  return retention(versions, now, options).map((item) => item.version);
 }
 
 /** Versions to delete: older than `days` and neither kept nor a manifest of a kept index. */
-export function deletions(versions, keptDigests, now, { days = 20 } = {}) {
+export function deletions(versions, keptDigests, now, { days = 10 } = {}) {
   return versions.filter(
     (version) => !keptDigests.has(version.name) && age(version, now) >= days * DAY,
   );
@@ -72,7 +111,7 @@ async function main() {
   const { values } = parseArgs({
     options: {
       keep: { type: 'string', default: '3' },
-      days: { type: 'string', default: '20' },
+      days: { type: 'string', default: '10' },
       'dry-run': { type: 'boolean', default: false },
     },
   });
@@ -89,7 +128,8 @@ async function main() {
     if (batch.length < 100) break;
   }
   const now = Date.now();
-  const kept = keptVersions(versions, now, options);
+  const protectedVersions = retention(versions, now, options);
+  const kept = protectedVersions.map((item) => item.version);
   // Any failure to read a kept index stops the run before deleting anything.
   const keptDigests = new Set(kept.map((version) => version.name));
   for (const version of kept)
@@ -99,7 +139,10 @@ async function main() {
   const lines = [
     `### ${name}: ${versions.length} versions, ${kept.length} published kept, ${doomed.length} to delete${values['dry-run'] ? ' (dry run)' : ''}`,
     '',
-    ...kept.map((v) => `- keep \`${tagsOf(v).join(', ')}\` (${v.created_at.slice(0, 10)})`),
+    ...protectedVersions.map(
+      ({ version: v, reasons }) =>
+        `- keep \`${tagsOf(v).join(', ')}\` (${v.created_at.slice(0, 10)}): ${reasons.join(', ')}`,
+    ),
     ...doomed.map(
       (v) =>
         `- delete \`${tagsOf(v).join(', ') || v.name.slice(0, 19)}\` (${v.created_at.slice(0, 10)})`,
